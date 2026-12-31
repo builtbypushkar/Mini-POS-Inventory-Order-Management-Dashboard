@@ -1,11 +1,6 @@
 import { useEffect } from 'react';
+import { formatINR, splitGST } from '../utils/format';
 import './InvoiceModal.css';
-
-const formatINR = (value) =>
-  `₹${Number(value || 0).toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 
 export default function InvoiceModal({ invoice, onClose }) {
   useEffect(() => {
@@ -21,9 +16,7 @@ export default function InvoiceModal({ invoice, onClose }) {
 
   const invoiceNo = `INV-${String(invoice.orderId).padStart(4, '0')}`;
   const status = invoice.status || 'COMPLETED';
-  const grandTotal = Number(invoice.totalAmount) || 0;
-  const gstAmount = Number((grandTotal - grandTotal / 1.18).toFixed(2));
-  const taxableValue = Number((grandTotal - gstAmount).toFixed(2));
+  const { grandTotal, gstAmount, taxableValue } = splitGST(invoice.totalAmount);
 
   const formattedDate = new Date(invoice.date).toLocaleString('en-IN', {
     day: '2-digit',
@@ -40,10 +33,15 @@ export default function InvoiceModal({ invoice, onClose }) {
         <div className="inv-toolbar">
           <span className="inv-toolbar-title">Invoice Preview · {invoiceNo}</span>
           <div className="inv-toolbar-actions">
-            <button className="inv-btn-print" onClick={() => window.print()}>
+            <button type="button" className="inv-btn-print" onClick={() => window.print()}>
               Print / Save PDF
             </button>
-            <button className="inv-btn-close" onClick={onClose} aria-label="Close">
+            <button
+              type="button"
+              className="inv-btn-close"
+              onClick={onClose}
+              aria-label="Close"
+            >
               &times;
             </button>
           </div>

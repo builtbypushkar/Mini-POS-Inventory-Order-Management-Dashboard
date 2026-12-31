@@ -3,14 +3,157 @@ const cors = require('cors');
 require('dotenv').config();
 const pool = require('./db');
 
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:4173',
+  'https://mini-pos-rust.vercel.app',
+  ...(process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()) : []),
+];
+
 const app = express();
-app.use(cors());         // Allows React (port 5173) to call this API
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, true);
+    },
+  })
+);
 app.use(express.json()); // Parses incoming JSON request bodies
 
-// 1. Live Product Search & Category Filter
+// 0. Health Check
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// 0b. Dynamic Categories
+app.get('/api/categories', async (req, res) => {
+  try {
+    const [rows] = await pool.execute(
+      'SELECT DISTINCT category FROM products ORDER BY category ASC'
+    );
+    res.json(rows.map((r) => r.category));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 0c. Live Dashboard Summary KPIs
+app.get('/api/summary', async (req, res) => {
+  try {
+    const [[productStats]] = await pool.execute(`
+      SELECT
+        COUNT(*) AS totalProducts,
+        COALESCE(SUM(stock_qty), 0) AS totalUnits,
+        COALESCE(SUM(price * stock_qty), 0) AS inventoryValue,
+        COALESCE(SUM(CASE WHEN stock_qty = 0 THEN 1 ELSE 0 END), 0) AS outOfStockCount,
+        COALESCE(SUM(CASE WHEN stock_qty > 0 AND stock_qty <= reorder_level THEN 1 ELSE 0 END), 0) AS lowStockCount
+      FROM products
+    `);
+    const [[orderStats]] = await pool.execute(`
+      SELECT
+        COUNT(*) AS totalOrders,
+        COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN 1 ELSE 0 END), 0) AS completedOrders,
+        COALESCE(SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END), 0) AS cancelledOrders,
+        COALESCE(SUM(CASE WHEN status = 'COMPLETED' THEN total_amount ELSE 0 END), 0) AS revenue
+      FROM orders
+    `);
+    res.json({
+      totalProducts: Number(productStats.totalProducts),
+      totalUnits: Number(productStats.totalUnits),
+      inventoryValue: Number(productStats.inventoryValue),
+      outOfStockCount: Number(productStats.outOfStockCount),
+      lowStockCount: Number(productStats.lowStockCount),
+      totalOrders: Number(orderStats.totalOrders),
+      completedOrders: Number(orderStats.completedOrders),
+      cancelledOrders: Number(orderStats.cancelledOrders),
+      revenue: Number(orderStats.revenue),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 0d. Inventory Analytics by Category & Stock Health
+app.get('/api/analytics', async (req, res) => {
+  try {
+    const [categories] = await pool.execute(`
+      SELECT
+        category,
+        COUNT(*) AS skuCount,
+        COALESCE(SUM(stock_qty), 0) AS totalUnits,
+        COALESCE(SUM(price * stock_qty), 0) AS inventoryValue,
+        COALESCE(SUM(CASE WHEN stock_qty <= reorder_level THEN 1 ELSE 0 END), 0) AS lowStockCount
+      FROM products
+      GROUP BY category
+      ORDER BY inventoryValue DESC
+    `);
+
+    const [[health]] = await pool.execute(`
+      SELECT
+        COALESCE(SUM(CASE WHEN stock_qty > reorder_level THEN 1 ELSE 0 END), 0) AS inStock,
+        COALESCE(SUM(CASE WHEN stock_qty > 0 AND stock_qty <= reorder_level THEN 1 ELSE 0 END), 0) AS lowStock,
+        COALESCE(SUM(CASE WHEN stock_qty = 0 THEN 1 ELSE 0 END), 0) AS outOfStock
+      FROM products
+    `);
+
+    const [topSellers] = await pool.execute(`
+      SELECT
+        p.id,
+        p.sku,
+        p.name,
+        p.category,
+        COALESCE(SUM(oi.quantity), 0) AS unitsSold,
+        COALESCE(SUM(oi.quantity * oi.unit_price), 0) AS grossSales
+      FROM order_items oi
+      INNER JOIN orders o ON oi.order_id = o.id AND o.status = 'COMPLETED'
+      INNER JOIN products p ON oi.product_id = p.id
+      GROUP BY p.id, p.sku, p.name, p.category
+      ORDER BY grossSales DESC
+      LIMIT 5
+    `);
+
+    res.json({
+      categories: categories.map((c) => ({
+        category: c.category,
+        skuCount: Number(c.skuCount),
+        totalUnits: Number(c.totalUnits),
+        inventoryValue: Number(c.inventoryValue),
+        lowStockCount: Number(c.lowStockCount),
+      })),
+      health: {
+        inStock: Number(health.inStock),
+        lowStock: Number(health.lowStock),
+        outOfStock: Number(health.outOfStock),
+      },
+      topSellers: topSellers.map((t) => ({
+        id: t.id,
+        sku: t.sku,
+        name: t.name,
+        category: t.category,
+        unitsSold: Number(t.unitsSold),
+        grossSales: Number(t.grossSales),
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+const PRODUCT_SORT_MAP = {
+  name_asc: 'name ASC',
+  price_asc: 'price ASC, name ASC',
+  price_desc: 'price DESC, name ASC',
+  stock_asc: 'stock_qty ASC, name ASC',
+};
+
+// 1. Live Product Search, Category Filter, Low-Stock Filter & Sort
 app.get('/api/products', async (req, res) => {
   try {
-    const { search = '', category = '' } = req.query;
+    const { search = '', category = '', sort = 'name_asc', lowStock = '' } = req.query;
 
     let sql = 'SELECT * FROM products WHERE (name LIKE ? OR sku LIKE ?)';
     const params = [`%${search}%`, `%${search}%`];
@@ -20,11 +163,172 @@ app.get('/api/products', async (req, res) => {
       params.push(category);
     }
 
-    sql += ' ORDER BY name ASC';
+    if (lowStock === 'true' || lowStock === '1') {
+      sql += ' AND stock_qty <= reorder_level';
+    }
+
+    const orderBy = PRODUCT_SORT_MAP[sort] || PRODUCT_SORT_MAP.name_asc;
+    sql += ` ORDER BY ${orderBy}`;
 
     const [rows] = await pool.execute(sql, params);
     res.json(rows);
   } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 1b. Create Product
+app.post('/api/products', async (req, res) => {
+  try {
+    const sku = String(req.body.sku || '').trim().toUpperCase();
+    const name = String(req.body.name || '').trim();
+    const category = String(req.body.category || '').trim();
+    const price = Number(req.body.price);
+    const stockQty = parseInt(req.body.stock_qty, 10);
+    const reorderLevel = parseInt(req.body.reorder_level ?? 5, 10);
+
+    if (!sku || !name || !category) {
+      return res.status(400).json({ error: 'SKU, product name, and category are required.' });
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      return res.status(400).json({ error: 'Price must be a non-negative number.' });
+    }
+    if (!Number.isInteger(stockQty) || stockQty < 0) {
+      return res.status(400).json({ error: 'Stock quantity must be a non-negative integer.' });
+    }
+    if (!Number.isInteger(reorderLevel) || reorderLevel < 0) {
+      return res.status(400).json({ error: 'Reorder level must be a non-negative integer.' });
+    }
+
+    const [result] = await pool.execute(
+      `INSERT INTO products (sku, name, category, price, stock_qty, reorder_level)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [sku, name, category, price.toFixed(2), stockQty, reorderLevel]
+    );
+
+    const [[created]] = await pool.execute('SELECT * FROM products WHERE id = ?', [
+      result.insertId,
+    ]);
+    res.status(201).json(created);
+  } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: 'A product with that SKU already exists.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 1c. Update Product
+app.put('/api/products/:id', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ error: 'Invalid product ID.' });
+
+    const sku = String(req.body.sku || '').trim().toUpperCase();
+    const name = String(req.body.name || '').trim();
+    const category = String(req.body.category || '').trim();
+    const price = Number(req.body.price);
+    const stockQty = parseInt(req.body.stock_qty, 10);
+    const reorderLevel = parseInt(req.body.reorder_level ?? 5, 10);
+
+    if (!sku || !name || !category) {
+      return res.status(400).json({ error: 'SKU, product name, and category are required.' });
+    }
+    if (!Number.isFinite(price) || price < 0) {
+      return res.status(400).json({ error: 'Price must be a non-negative number.' });
+    }
+    if (!Number.isInteger(stockQty) || stockQty < 0) {
+      return res.status(400).json({ error: 'Stock quantity must be a non-negative integer.' });
+    }
+    if (!Number.isInteger(reorderLevel) || reorderLevel < 0) {
+      return res.status(400).json({ error: 'Reorder level must be a non-negative integer.' });
+    }
+
+    const [result] = await pool.execute(
+      `UPDATE products
+       SET sku = ?, name = ?, category = ?, price = ?, stock_qty = ?, reorder_level = ?
+       WHERE id = ?`,
+      [sku, name, category, price.toFixed(2), stockQty, reorderLevel, id]
+    );
+
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Product not found.' });
+    }
+
+    const [[updated]] = await pool.execute('SELECT * FROM products WHERE id = ?', [id]);
+    res.json(updated);
+  } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ error: 'Another product already uses that SKU.' });
+    }
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 1d. Quick Restock / Stock Adjustment
+app.patch('/api/products/:id/stock', async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!id) return res.status(400).json({ error: 'Invalid product ID.' });
+
+  const hasDelta = req.body.delta !== undefined;
+  const delta = parseInt(req.body.delta, 10);
+  const absolute = parseInt(req.body.stock_qty, 10);
+
+  if (hasDelta && (!Number.isInteger(delta) || delta === 0)) {
+    return res.status(400).json({ error: 'Stock adjustment delta must be a non-zero integer.' });
+  }
+  if (!hasDelta && (!Number.isInteger(absolute) || absolute < 0)) {
+    return res.status(400).json({ error: 'Stock quantity must be a non-negative integer.' });
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [[product]] = await conn.execute(
+      'SELECT id, name, stock_qty FROM products WHERE id = ? FOR UPDATE',
+      [id]
+    );
+    if (!product) {
+      await conn.rollback();
+      return res.status(404).json({ error: 'Product not found.' });
+    }
+
+    const nextQty = hasDelta ? Number(product.stock_qty) + delta : absolute;
+    if (nextQty < 0) {
+      await conn.rollback();
+      return res.status(400).json({ error: 'Stock quantity cannot drop below zero.' });
+    }
+
+    await conn.execute('UPDATE products SET stock_qty = ? WHERE id = ?', [nextQty, id]);
+    await conn.commit();
+
+    const [[updated]] = await conn.execute('SELECT * FROM products WHERE id = ?', [id]);
+    res.json(updated);
+  } catch (err) {
+    await conn.rollback();
+    res.status(500).json({ error: err.message });
+  } finally {
+    conn.release();
+  }
+});
+
+// 1e. Delete Product (safe check against order_items FK)
+app.delete('/api/products/:id', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ error: 'Invalid product ID.' });
+
+    const [result] = await pool.execute('DELETE FROM products WHERE id = ?', [id]);
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'Product not found.' });
+    }
+    res.json({ message: 'Product deleted.', id });
+  } catch (err) {
+    if (err.code === 'ER_ROW_IS_REFERENCED_2') {
+      return res.status(409).json({
+        error: 'Cannot delete a product that appears in past orders. Set its stock to 0 instead.',
+      });
+    }
     res.status(500).json({ error: err.message });
   }
 });
@@ -132,10 +436,14 @@ app.post('/api/orders', async (req, res) => {
     conn.release();
   }
 });
-// 4. Recent Orders List (2-Table INNER JOIN)
+// 4. Recent Orders List (2-Table INNER JOIN with optional status/search/limit)
 app.get('/api/orders', async (req, res) => {
   try {
-    const [rows] = await pool.execute(`
+    const { status = '', search = '' } = req.query;
+    const rawLimit = parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 50) : 15;
+
+    let sql = `
       SELECT
         o.id,
         c.name AS customer_name,
@@ -144,19 +452,29 @@ app.get('/api/orders', async (req, res) => {
         o.created_at
       FROM orders o
       INNER JOIN customers c ON o.customer_id = c.id
-      ORDER BY o.id DESC
-      LIMIT 10
-    `);
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (status === 'COMPLETED' || status === 'CANCELLED') {
+      sql += ' AND o.status = ?';
+      params.push(status);
+    }
+
+    if (search.trim()) {
+      const q = search.trim().replace(/^#/, '');
+      sql += ' AND (c.name LIKE ? OR CAST(o.id AS CHAR) LIKE ?)';
+      params.push(`%${search.trim()}%`, `%${q}%`);
+    }
+
+    sql += ` ORDER BY o.id DESC LIMIT ${limit}`;
+
+    const [rows] = await pool.execute(sql, params);
     res.json(rows);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
-app.use(
-  cors({
-    origin: ['https://mini-pos-rust.vercel.app'],
-  })
-);
 // 5. Full Invoice Generation (4-Table INNER JOIN)
 app.get('/api/orders/:id/invoice', async (req, res) => {
   try {
