@@ -6,7 +6,7 @@ import RecentOrders from './components/RecentOrders';
 import InvoiceModal from './components/InvoiceModal';
 import './App.css';
 
-const API_BASE = 'http://localhost:5000';
+const API_BASE = (import.meta.env.VITE_API_BASE || 'http://localhost:5000').replace(/\/$/, '');
 
 export default function App() {
   const [products, setProducts] = useState([]);
