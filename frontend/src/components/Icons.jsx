@@ -161,6 +161,21 @@ export const BrandLogo = ({ size = 36 }) => (
   </svg>
 );
 
+export const MenuIcon = ({ size = 20 }) => (
+  <svg {...baseProps(size)}>
+    <line x1="4" y1="7" x2="20" y2="7" />
+    <line x1="4" y1="12" x2="20" y2="12" />
+    <line x1="4" y1="17" x2="20" y2="17" />
+  </svg>
+);
+
+export const CloseIcon = ({ size = 20 }) => (
+  <svg {...baseProps(size)}>
+    <line x1="18" y1="6" x2="6" y2="18" />
+    <line x1="6" y1="6" x2="18" y2="18" />
+  </svg>
+);
+
 export const AlertIcon = ({ size = 16 }) => (
   <svg {...baseProps(size)}>
     <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z" />

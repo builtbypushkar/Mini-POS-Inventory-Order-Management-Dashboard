@@ -25,6 +25,8 @@ import {
   GridIcon,
   ListIcon,
   BrandLogo,
+  MenuIcon,
+  CloseIcon,
 } from './components/Icons';
 import { formatCompactINR } from './utils/format';
 import './App.css';
@@ -57,16 +59,17 @@ const loadSavedTheme = () => {
 };
 
 const NAV_ITEMS = [
-  { id: 'pos', label: 'POS Terminal', sub: 'Checkout & catalog', Icon: StoreIcon },
-  { id: 'inventory', label: 'Inventory', sub: 'SKUs & stock CRUD', Icon: BoxesIcon },
-  { id: 'orders', label: 'Orders', sub: 'History & invoices', Icon: ReceiptIcon },
-  { id: 'analytics', label: 'Analytics', sub: 'Value & restock', Icon: ChartIcon },
+  { id: 'pos', label: 'POS Terminal', Icon: StoreIcon },
+  { id: 'inventory', label: 'Inventory', Icon: BoxesIcon },
+  { id: 'orders', label: 'Orders', Icon: ReceiptIcon },
+  { id: 'analytics', label: 'Analytics', Icon: ChartIcon },
 ];
 
 export default function App() {
   const searchInputRef = useRef(null);
 
   const [activeTab, setActiveTab] = useState('pos');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState(loadSavedTheme);
   const [posViewMode, setPosViewMode] = useState('grid');
 
@@ -102,7 +105,6 @@ export default function App() {
   const [analyticsError, setAnalyticsError] = useState('');
 
   // Network/sync status
-  const [apiOnline, setApiOnline] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Action states
@@ -154,6 +156,8 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if (e.key === 'Escape' && mobileMenuOpen) {
+        setMobileMenuOpen(false);
       } else if (
         e.key === '/' &&
         !isTyping &&
@@ -168,7 +172,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeInvoice, pendingCancelOrder, productModalOpen, pendingDeleteProduct]);
+  }, [activeInvoice, pendingCancelOrder, productModalOpen, pendingDeleteProduct, mobileMenuOpen]);
 
   const showToast = useCallback((text, isError = false) => {
     setToast({ text, isError });
@@ -190,7 +194,6 @@ export default function App() {
         const data = await res.json();
         const list = Array.isArray(data) ? data : [];
         setProducts(list);
-        setApiOnline(true);
 
         setCategories((prev) => {
           if (prev.length > 0) return prev;
@@ -199,7 +202,6 @@ export default function App() {
       } catch (err) {
         if (err.name !== 'AbortError') {
           setProductsError(err.message || 'Unable to reach product catalog.');
-          setApiOnline(false);
         }
       } finally {
         if (!signal?.aborted) setProductsLoading(false);
@@ -257,10 +259,8 @@ export default function App() {
       if (!res.ok) throw new Error(`Server responded with ${res.status}`);
       const data = await res.json();
       setAlerts(Array.isArray(data) ? data : []);
-      setApiOnline(true);
     } catch (err) {
       setAlertsError(err.message || 'Failed to load low-stock alerts.');
-      setApiOnline(false);
     } finally {
       setAlertsLoading(false);
     }
@@ -280,11 +280,9 @@ export default function App() {
         if (!res.ok) throw new Error(`Server responded with ${res.status}`);
         const data = await res.json();
         setOrders(Array.isArray(data) ? data : []);
-        setApiOnline(true);
       } catch (err) {
         if (err.name !== 'AbortError') {
           setOrdersError(err.message || 'Failed to load recent orders.');
-          setApiOnline(false);
         }
       } finally {
         if (!signal?.aborted) setOrdersLoading(false);
@@ -593,32 +591,92 @@ export default function App() {
   const cartTotal = cart.reduce((sum, item) => sum + Number(item.price) * item.qty, 0);
   const activeNavMeta = NAV_ITEMS.find((n) => n.id === activeTab) || NAV_ITEMS[0];
 
+  const handleSelectTab = (tabId) => {
+    setActiveTab(tabId);
+    setMobileMenuOpen(false);
+  };
+
   return (
     <div className="shell">
-      {/* Sidebar Navigation */}
-      <aside className="sidebar-nav" aria-label="Main navigation">
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <BrandLogo size={36} />
+      {/* Mobile Header Bar (<= 860px) */}
+      <header className="mobile-header" aria-label="Mobile navigation bar">
+        <button
+          type="button"
+          className="btn-hamburger"
+          onClick={() => setMobileMenuOpen(true)}
+          aria-label="Open navigation menu"
+          aria-expanded={mobileMenuOpen}
+          aria-controls="main-sidebar"
+        >
+          <MenuIcon size={20} />
+        </button>
+
+        <div className="brand mobile-brand">
+          <div className="brand-mark small" aria-hidden="true">
+            <BrandLogo size={30} />
           </div>
           <div className="brand-text">
             <strong>StockFlow</strong>
-            <span>Inventory &amp; POS</span>
+            <span>{activeNavMeta.label}</span>
           </div>
         </div>
 
+        <button
+          type="button"
+          className="btn-icon-square"
+          onClick={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+          aria-label="Toggle color theme"
+        >
+          {theme === 'light' ? <MoonIcon size={17} /> : <SunIcon size={17} />}
+        </button>
+      </header>
+
+      {/* Backdrop scrim for mobile drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="drawer-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* Sidebar Navigation (fixed rail on desktop, slide-over drawer on mobile) */}
+      <aside
+        id="main-sidebar"
+        className={`sidebar-nav ${mobileMenuOpen ? 'open' : ''}`}
+        aria-label="Main navigation"
+      >
+        <div className="sidebar-brand-row">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              <BrandLogo size={36} />
+            </div>
+            <div className="brand-text">
+              <strong>StockFlow</strong>
+              <span>Inventory &amp; POS</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-drawer-close"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            <CloseIcon size={18} />
+          </button>
+        </div>
+
         <nav className="nav-list">
-          {NAV_ITEMS.map(({ id, label, sub, Icon }) => (
+          {NAV_ITEMS.map(({ id, label, Icon }) => (
             <button
               key={id}
               type="button"
               className={`nav-item ${activeTab === id ? 'active' : ''}`}
-              onClick={() => setActiveTab(id)}
+              onClick={() => handleSelectTab(id)}
             >
               <span className="nav-icon"><Icon size={18} /></span>
               <span className="nav-copy">
                 <strong>{label}</strong>
-                <small>{sub}</small>
               </span>
               {id === 'analytics' && alerts.length > 0 && (
                 <span className="nav-badge">{alerts.length}</span>
@@ -631,10 +689,6 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
-          <span className={`sync-pill ${apiOnline ? 'online' : 'offline'}`}>
-            <span className="sync-dot" aria-hidden="true" />
-            {apiOnline ? 'API Connected' : 'API Offline'}
-          </span>
           <button
             type="button"
             className="btn-theme"
@@ -642,7 +696,7 @@ export default function App() {
             aria-label="Toggle color theme"
           >
             {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
-            <span>{theme === 'light' ? 'Dark' : 'Light'}</span>
+            <span>{theme === 'light' ? 'Dark Mode' : 'Light Mode'}</span>
           </button>
         </div>
       </aside>
@@ -652,7 +706,6 @@ export default function App() {
         <header className="topbar">
           <div className="page-heading">
             <h1>{activeNavMeta.label}</h1>
-            <p className="muted small">{activeNavMeta.sub}</p>
           </div>
 
           <div className="topbar-controls">
@@ -670,7 +723,7 @@ export default function App() {
                   }}
                   aria-label="Search products by name or SKU"
                 />
-                {search ? (
+                {search && (
                   <button
                     type="button"
                     className="search-clear"
@@ -679,8 +732,6 @@ export default function App() {
                   >
                     &times;
                   </button>
-                ) : (
-                  <kbd className="search-kbd" aria-hidden="true">/</kbd>
                 )}
               </div>
             )}
