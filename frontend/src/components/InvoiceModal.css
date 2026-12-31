@@ -280,6 +280,60 @@
   color: #71717a;
 }
 
+/* Mobile viewport optimization */
+@media (max-width: 600px) {
+  .inv-overlay {
+    padding: 8px;
+    align-items: flex-end;
+  }
+
+  .inv-shell {
+    max-height: 92dvh;
+    border-radius: 14px 14px 8px 8px;
+  }
+
+  .inv-toolbar {
+    padding: 10px 12px;
+  }
+
+  .inv-toolbar-title {
+    font-size: 0.8rem;
+  }
+
+  .inv-btn-print {
+    padding: 7px 11px;
+    font-size: 0.78rem;
+  }
+
+  .inv-sheet {
+    padding: 20px 14px 18px;
+  }
+
+  .inv-header,
+  .inv-info-grid {
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .inv-meta-right,
+  .inv-info-right {
+    text-align: left;
+  }
+
+  .inv-table {
+    font-size: 0.78rem;
+  }
+
+  .inv-table thead th,
+  .inv-table tbody td {
+    padding: 8px 4px;
+  }
+
+  .inv-totals {
+    width: 100%;
+  }
+}
+
 /* Print / Save as PDF rules */
 @page {
   size: A4;
