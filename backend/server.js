@@ -152,7 +152,11 @@ app.get('/api/orders', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
-
+app.use(
+  cors({
+    origin: ['https://mini-pos-rust.vercel.app'],
+  })
+);
 // 5. Full Invoice Generation (4-Table INNER JOIN)
 app.get('/api/orders/:id/invoice', async (req, res) => {
   try {
