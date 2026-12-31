@@ -1,0 +1,23 @@
+# Dependencies (root, backend, and frontend)
+node_modules/
+
+# Environment variables (keeps your MySQL password off GitHub)
+.env
+.env.*
+!.env.example
+
+# Frontend build output & local overrides
+dist/
+dist-ssr/
+*.local
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
